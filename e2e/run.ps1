@@ -279,14 +279,15 @@ try {
     Result 'vd_option_after_click_without_keyboard' (Vd-Option)
 
     Step "2d. positive control: CM turns keyboard/mouse back on, controller clicks + in a fresh menu"
-    # Escape does not close it; clicking the toolbar button again does.
-    [In]::Click($DisplayIcon[0], $DisplayIcon[1])
-    Start-Sleep 2
-    Shot 'menu-closed'
-    Result 'menu_closed_before_regrant' ($null -eq (Find-Plus 'menu closed'))
     Result 'regrant' ([In]::PostClick($cmH, $CmKeyboard[0], $CmKeyboard[1]))
     Start-Sleep 4
     Shot 'after-regrant'
+    # The stale menu is still open (Escape does not close it). With the keyboard icon back the toolbar
+    # button is at its first position again: one click closes the menu, the next opens a fresh one.
+    [In]::Click($DisplayIcon[0], $DisplayIcon[1])
+    Start-Sleep 2
+    Shot 'menu-closed'
+    Result 'stale_menu_closed' ($null -eq (Find-Plus 'menu closed'))
     Open-VdSubmenu 'after-regrant'
     $plusX = Find-Plus 'after regrant'
     Result 'plus_x_after_regrant' $plusX
