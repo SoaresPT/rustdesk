@@ -1,0 +1,49 @@
+# Throwaway: runs the PR #17407 e2e on the builds of the run named in e2e/build_run.txt.
+name: pr17407-test
+on:
+  push:
+    branches: [e2e/pr17407-windows]
+    paths: [.github/workflows/test.yml, e2e/**]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  e2e:
+    name: e2e ${{ matrix.build }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [old, new]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 035441a470b08ef5b31a85d74b41cef7c3bc3176
+          path: src
+          sparse-checkout: libs/base/protos
+          persist-credentials: false
+      - name: Download build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          run=$(tr -d '[:space:]' < e2e/build_run.txt)
+          if [ -z "$run" ]; then echo "::error::e2e/build_run.txt is empty"; exit 1; fi
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "flutter-x64-${{ matrix.build }}" -D build && ls build
+      - name: Protobuf for the probe
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check -q protobuf==5.29.3 grpcio-tools==1.71.0
+          python -m grpc_tools.protoc -I src/libs/base/protos --python_out e2e src/libs/base/protos/message.proto
+      - name: Run
+        shell: powershell
+        run: .\e2e\run.ps1 -Build ${{ matrix.build }}
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-${{ matrix.build }}
+          path: ${{ runner.temp }}/e2e-out
+          retention-days: 5
