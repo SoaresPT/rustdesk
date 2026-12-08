@@ -158,7 +158,6 @@ void main() {
     input.onPointHoverImage(PointerHoverEvent(
       kind: ui.PointerDeviceKind.stylus,
       position: Offset(10 + CanvasModel.leftToEdge, 10 + CanvasModel.topToEdge),
-      pressure: 0.7,
       pressureMin: 0,
       pressureMax: 1,
     ));
