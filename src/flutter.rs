@@ -1949,6 +1949,72 @@ fn session_send_touch_event(
     }
 }
 
+fn session_send_pen_event(
+    session_id: SessionID,
+    v: &serde_json::Value,
+    alt: bool,
+    ctrl: bool,
+    shift: bool,
+    command: bool,
+) {
+    let Some(pen) = parse_pen_event(v) else {
+        return;
+    };
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.send_pen_event(pen, alt, ctrl, shift, command);
+    }
+}
+
+fn parse_pen_event(v: &serde_json::Value) -> Option<PenEvent> {
+    let type_ = match v.get("t")?.as_str()? {
+        "hover" => pen_event::Type::HOVER,
+        "down" => pen_event::Type::DOWN,
+        "move" => pen_event::Type::MOVE,
+        "up" => pen_event::Type::UP,
+        "leave" => pen_event::Type::LEAVE,
+        _ => return None,
+    };
+    let v = v.get("v")?;
+    let num = |key: &str| v.get(key).and_then(|n| n.as_i64()).unwrap_or(0);
+    Some(PenEvent {
+        type_: type_.into(),
+        x: num("x") as i32,
+        y: num("y") as i32,
+        pressure: num("pressure").clamp(0, 1024) as u32,
+        tilt_x: num("tiltX").clamp(-90, 90) as i32,
+        tilt_y: num("tiltY").clamp(-90, 90) as i32,
+        rotation: num("rotation").rem_euclid(360) as u32,
+        buttons: num("buttons").clamp(0, 7) as u32,
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod pen_event_tests {
+    use super::*;
+
+    #[test]
+    fn parses_pen_json_from_flutter() {
+        let v = json!({
+            "t": "down",
+            "v": {"x": 120, "y": -40, "pressure": 2000, "tiltX": 95, "tiltY": -12, "rotation": 370, "buttons": 5}
+        });
+        let pen = parse_pen_event(&v).unwrap();
+        assert_eq!(pen.type_.enum_value(), Ok(pen_event::Type::DOWN));
+        assert_eq!((pen.x, pen.y), (120, -40));
+        assert_eq!(pen.pressure, 1024);
+        assert_eq!((pen.tilt_x, pen.tilt_y), (90, -12));
+        assert_eq!(pen.rotation, 10);
+        assert_eq!(pen.buttons, 5);
+    }
+
+    #[test]
+    fn rejects_unknown_pen_type() {
+        assert!(parse_pen_event(&json!({"t": "tap", "v": {}})).is_none());
+        assert!(parse_pen_event(&json!({"v": {}})).is_none());
+    }
+}
+
 pub fn session_send_pointer(session_id: SessionID, msg: String) {
     if let Ok(m) = serde_json::from_str::<HashMap<String, serde_json::Value>>(&msg) {
         let alt = m.get("alt").is_some();
@@ -1958,6 +2024,7 @@ pub fn session_send_pointer(session_id: SessionID, msg: String) {
         match (m.get("k"), m.get("v")) {
             (Some(k), Some(v)) => match k.as_str() {
                 Some("touch") => session_send_touch_event(session_id, v, alt, ctrl, shift, command),
+                Some("pen") => session_send_pen_event(session_id, v, alt, ctrl, shift, command),
                 _ => {}
             },
             _ => {}

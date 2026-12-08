@@ -126,6 +126,12 @@ class _RawTouchGestureDetectorRegionState
   }
 
   bool isNotTouchBasedDevice() {
+    // In pen mode the stylus is forwarded as a pen by the pointer listener.
+    if ((lastDeviceKind == PointerDeviceKind.stylus ||
+            lastDeviceKind == PointerDeviceKind.invertedStylus) &&
+        inputModel.penMode) {
+      return true;
+    }
     return !kTouchBasedDeviceKinds.contains(lastDeviceKind);
   }
 
@@ -623,6 +629,7 @@ class RawPointerMouseRegion extends StatelessWidget {
         inputModel.onPointUpImage(evt);
       },
       onPointerMove: inputModel.onPointMoveImage,
+      onPointerCancel: inputModel.onPointerCancelImage,
       onPointerSignal: inputModel.onPointerSignalImage,
       onPointerPanZoomStart: inputModel.onPointerPanZoomStart,
       onPointerPanZoomUpdate: inputModel.onPointerPanZoomUpdate,

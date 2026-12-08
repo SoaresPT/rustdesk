@@ -1165,6 +1165,24 @@ impl<T: InvokeUiSession> Session<T> {
         self.send_key_event(&key_event);
     }
 
+    pub fn peer_supports_pen(&self) -> bool {
+        self.lc
+            .read()
+            .unwrap()
+            .peer_info
+            .as_ref()
+            .map(|pi| pi.features.pen)
+            .unwrap_or(false)
+    }
+
+    pub fn send_pen_event(&self, pen: PenEvent, alt: bool, ctrl: bool, shift: bool, command: bool) {
+        let (alt, ctrl, shift, command) =
+            keyboard::client::get_modifiers_state(alt, ctrl, shift, command);
+        let mut evt = PointerDeviceEvent::new();
+        evt.set_pen_event(pen);
+        send_pointer_device_event(evt, alt, ctrl, shift, command, self);
+    }
+
     pub fn send_touch_scale(&self, scale: i32, alt: bool, ctrl: bool, shift: bool, command: bool) {
         let scale_evt = TouchScaleUpdate {
             scale,

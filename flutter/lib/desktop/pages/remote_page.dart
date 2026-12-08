@@ -151,6 +151,10 @@ class _RemotePageState extends State<RemotePage>
   void initState() {
     super.initState();
     _ffi = FFI(widget.sessionId);
+    if (isWindows) {
+      // Flutter's Windows embedder drops pen input; Rust reads it before Flutter does.
+      bind.mainGetCommonSync(key: 'enable-pen-capture');
+    }
     if (isMacOS) {
       // SchedulerBinding.instance.lifecycleState is null in the first connection in a new window.
       _macOSLifecycleState = SchedulerBinding.instance.lifecycleState;

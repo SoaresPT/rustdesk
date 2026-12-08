@@ -2088,6 +2088,18 @@ pub fn session_send_mouse(session_id: SessionID, msg: String) {
             } << 3;
         }
         if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+            #[cfg(target_os = "windows")]
+            {
+                // A mouse event Flutter made from a pen goes out as the pen event it was.
+                if session.peer_supports_pen() {
+                    if let Some(pen) =
+                        crate::platform::windows::pen::pen_event_from_mouse(mask, x, y)
+                    {
+                        session.send_pen_event(pen, alt, ctrl, shift, command);
+                        return;
+                    }
+                }
+            }
             session.send_mouse(mask, x, y, alt, ctrl, shift, command);
         }
     }
@@ -2768,6 +2780,12 @@ pub fn main_get_common(key: String) -> String {
     } else if key == "is-support-printer-driver" {
         #[cfg(target_os = "windows")]
         return crate::platform::is_win_10_or_greater().to_string();
+        #[cfg(not(target_os = "windows"))]
+        return false.to_string();
+    } else if key == "enable-pen-capture" {
+        // Reached through `main_get_common_sync`, so this runs on the UI thread the hook targets.
+        #[cfg(target_os = "windows")]
+        return crate::platform::windows::pen::enable_pen_capture().to_string();
         #[cfg(not(target_os = "windows"))]
         return false.to_string();
     } else if key == "is-drm-capture-supported" {
