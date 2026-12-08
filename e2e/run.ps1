@@ -24,6 +24,22 @@ public static class In {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     public static string Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r.L + "," + r.T + "," + r.R + "," + r.B; }
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    // A click delivered to the window's own queue: it does not move the cursor or activate the window, as a
+    // click by the person at the controlled machine would not touch the controlling machine's menu.
+    public static string PostClick(IntPtr top, int sx, int sy) {
+        IntPtr view = FindWindowEx(top, IntPtr.Zero, "FLUTTERVIEW", null);
+        if (view == IntPtr.Zero) view = top;
+        POINT p; p.X = sx; p.Y = sy; ScreenToClient(view, ref p);
+        IntPtr l = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
+        PostMessage(view, 0x200, IntPtr.Zero, l); System.Threading.Thread.Sleep(80);
+        PostMessage(view, 0x201, (IntPtr)1, l); System.Threading.Thread.Sleep(80);
+        PostMessage(view, 0x202, IntPtr.Zero, l);
+        return "view=" + view + " client=" + p.X + "," + p.Y;
+    }
     public static void Move(int x, int y) {
         SetCursorPos(x - 3, y); System.Threading.Thread.Sleep(60);
         SetCursorPos(x, y); mouse_event(1, 1, 0, 0, UIntPtr.Zero); mouse_event(1, -1, 0, 0, UIntPtr.Zero);
@@ -178,7 +194,54 @@ try {
 } catch { Result 'probe' "unparsable: $_" }
 Start-Sleep 5
 
-Step "2. explore: connect the controller"
+# Positions on the 1024x768 runner screen, read from the exploration run's screenshots.
+$DisplayIcon = @(476, 66)      # toolbar "Display Settings" while the keyboard icon is shown
+$VdItem = @(510, 330)          # "Virtual display" row of that menu
+$RowY = 322                    # the "- 0 +" row of the Amyuni submenu
+$CmKeyboard = @(61, 355)       # CM keyboard/mouse permission button once the CM sits at (0, 150)
+function Dark-Columns($x0, $x1, $y0, $y1) {
+    $bmp = New-Object System.Drawing.Bitmap ($x1 - $x0), ($y1 - $y0)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($x0, $y0, 0, 0, $bmp.Size)
+    $cols = @()
+    for ($x = 0; $x -lt $bmp.Width; $x++) {
+        for ($y = 0; $y -lt $bmp.Height; $y++) {
+            $c = $bmp.GetPixel($x, $y)
+            if (($c.R + $c.G + $c.B) -lt 600) { $cols += ($x0 + $x); break }
+        }
+    }
+    $g.Dispose(); $bmp.Dispose()
+    return , $cols
+}
+function Clusters($cols) {
+    $out = @(); $start = $null; $prev = $null
+    foreach ($x in $cols) {
+        if ($null -eq $start) { $start = $x }
+        elseif ($x -gt $prev + 3) { $out += , @($start, $prev); $start = $x }
+        $prev = $x
+    }
+    if ($null -ne $start) { $out += , @($start, $prev) }
+    # Menu borders and shadows are 1-2 px wide; the glyphs are wider.
+    return , @($out | Where-Object { $_[1] - $_[0] -ge 3 })
+}
+# The submenu row reads "-  0  +" (the minus greyed out at 0): three glyph clusters right of the parent menu.
+function Find-Plus($label) {
+    $cl = Clusters (Dark-Columns 668 900 ($RowY - 8) ($RowY + 8))
+    $desc = ($cl | ForEach-Object { "$($_[0])-$($_[1])" }) -join ' '
+    Write-Output "glyph clusters on the submenu row ($label): $desc" | Out-Host
+    if ($cl.Count -ge 3) { return [int](($cl[2][0] + $cl[2][1]) / 2) }
+    return $null
+}
+function Open-VdSubmenu($label) {
+    [In]::Click($DisplayIcon[0], $DisplayIcon[1])
+    Start-Sleep 2
+    [In]::Move($VdItem[0], $VdItem[1])
+    Start-Sleep 2
+    Shot "submenu-$label"
+}
+
+Step "2. virtual display: connect the controller"
+Result 'vd_option_start' (Vd-Option)
 $exe = "$env:ProgramFiles\RustDesk\rustdesk.exe"
 Start-Process -FilePath $exe -ArgumentList '--connect', '127.0.0.1', '--password', $pw
 try {
@@ -188,20 +251,49 @@ try {
     $cmH = [IntPtr]$cm.Current.NativeWindowHandle
     $ctlH = [IntPtr]$ctl.Current.NativeWindowHandle
     Write-Output "ctl hwnd=$ctlH rect=$([In]::Rect($ctlH)); cm hwnd=$cmH rect=$([In]::Rect($cmH))"
-    Shot 'connected'
     [In]::ShowWindow($cmH, 4) | Out-Null
-    [In]::SetWindowPos($cmH, [IntPtr](-1), 730, 100, 0, 0, 0x11) | Out-Null
+    [In]::SetWindowPos($cmH, [IntPtr](-1), 0, 150, 0, 0, 0x11) | Out-Null
     Start-Sleep 2
-    Write-Output "cm rect after restore: $([In]::Rect($cmH))"
-    Shot 'cm-restored'
-    [In]::Click(476, 66)
-    Start-Sleep 2
-    Shot 'menu-open'
-    for ($y = 96; $y -le 600; $y += 24) {
-        [In]::Move(560, $y)
-        Start-Sleep -Milliseconds 700
-        Shot "sweep-y$y"
+    Write-Output "cm rect: $([In]::Rect($cmH))"
+    Shot 'connected'
+
+    Step "2a. controller opens Display Settings > Virtual display"
+    Open-VdSubmenu 'before-revoke'
+    $plusX = Find-Plus 'before revoke'
+    Result 'plus_x_before_revoke' $plusX
+
+    Step "2b. CM turns keyboard/mouse off while that menu is open"
+    Result 'revoke' ([In]::PostClick($cmH, $CmKeyboard[0], $CmKeyboard[1]))
+    Start-Sleep 4
+    Shot 'after-revoke'
+    $plusAfter = Find-Plus 'after revoke'
+    Result 'plus_x_after_revoke' $plusAfter
+    Result 'menu_open_after_revoke' ($null -ne $plusAfter)
+
+    Step "2c. controller clicks + in the menu that is still open"
+    if ($null -ne $plusAfter) {
+        [In]::Click($plusAfter, $RowY)
+        Start-Sleep 4
+        Shot 'after-click-without-keyboard'
     }
+    Result 'vd_option_after_click_without_keyboard' (Vd-Option)
+
+    Step "2d. positive control: CM turns keyboard/mouse back on, controller clicks + in a fresh menu"
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep 2
+    Shot 'menu-closed'
+    Result 'regrant' ([In]::PostClick($cmH, $CmKeyboard[0], $CmKeyboard[1]))
+    Start-Sleep 4
+    Shot 'after-regrant'
+    Open-VdSubmenu 'after-regrant'
+    $plusX = Find-Plus 'after regrant'
+    Result 'plus_x_after_regrant' $plusX
+    if ($null -ne $plusX) {
+        [In]::Click($plusX, $RowY)
+        Start-Sleep 5
+        Shot 'after-click-with-keyboard'
+    }
+    Result 'vd_option_after_click_with_keyboard' (Vd-Option)
 } catch {
     Write-Output "UI flow stopped: $_"
     Write-Output $_.ScriptStackTrace
