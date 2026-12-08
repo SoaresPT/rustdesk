@@ -498,6 +498,15 @@ class InputModel {
   bool get showMyCursor => parent.target!.ffiModel.showMyCursor;
   double get devicePixelRatio => parent.target!.canvasModel.devicePixelRatio;
   bool get isViewCamera => parent.target!.connType == ConnType.viewCamera;
+
+  /// The peer injects pen events with pressure; stylus input goes to it as such
+  /// instead of through the touch gestures.
+  bool get penMode =>
+      !isViewOnly && (parent.target?.ffiModel.pi.features.pen ?? false);
+
+  static bool isPenEvent(PointerEvent e) =>
+      e.kind == ui.PointerDeviceKind.stylus ||
+      e.kind == ui.PointerDeviceKind.invertedStylus;
   int get trackpadSpeed => _trackpadSpeed;
   bool get useEdgeScroll =>
       parent.target!.canvasModel.scrollStyle == ScrollStyle.scrolledge;
@@ -1604,6 +1613,10 @@ class InputModel {
   void onPointHoverImage(PointerHoverEvent e) {
     _stopFling = true;
     if (isViewOnly && !showMyCursor) return;
+    if (penMode && isPenEvent(e)) {
+      handlePen(e, kPenEventTypeHover);
+      return;
+    }
     if (e.kind != ui.PointerDeviceKind.mouse) return;
 
     // May fix https://github.com/rustdesk/rustdesk/issues/13009
@@ -1836,6 +1849,10 @@ class InputModel {
     _windowRect = null;
     if (isViewOnly && !showMyCursor) return;
     if (isViewCamera) return;
+    if (penMode && isPenEvent(e)) {
+      handlePen(e, kPenEventTypeDown);
+      return;
+    }
 
     // Track mouse down events for duplicate detection on iOS.
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -1877,6 +1894,10 @@ class InputModel {
     if (isDesktop) _queryOtherWindowCoords = false;
     if (isViewOnly && !showMyCursor) return;
     if (isViewCamera) return;
+    if (penMode && isPenEvent(e)) {
+      handlePen(e, kPenEventTypeUp);
+      return;
+    }
 
     if (_relativeMouse.enabled.value) {
       _relativeMouse.updatePointerRegionTopLeftGlobal(e);
@@ -1899,6 +1920,10 @@ class InputModel {
   void onPointMoveImage(PointerMoveEvent e) {
     if (isViewOnly && !showMyCursor) return;
     if (isViewCamera) return;
+    if (penMode && isPenEvent(e)) {
+      handlePen(e, kPenEventTypeMove);
+      return;
+    }
     if (e.kind != ui.PointerDeviceKind.mouse) return;
 
     if (_relativeMouse.enabled.value) {
@@ -1918,6 +1943,74 @@ class InputModel {
             edgeScroll: useEdgeScroll);
       }
     }
+  }
+
+  void onPointerCancelImage(PointerCancelEvent e) {
+    if (isViewCamera) return;
+    if (penMode && isPenEvent(e)) {
+      handlePen(e, kPenEventTypeLeave);
+    }
+  }
+
+  /// Forward a stylus event as a pen event with pressure and tilt.
+  void handlePen(PointerEvent e, String type) {
+    final pos = _pointerPositionForRemoteCanvas(e);
+    final x = pos.dx;
+    final y = max(0.0, pos.dy);
+    if (_checkPeerControlProtected(x, y)) return;
+    final isMove = type == kPenEventTypeMove || type == kPenEventTypeHover;
+    final contact = type == kPenEventTypeDown || type == kPenEventTypeMove;
+    final evtType = type == kPenEventTypeDown
+        ? kMouseEventTypeDown
+        : (type == kPenEventTypeUp ? kMouseEventTypeUp : kMouseEventTypeDefault);
+    final point = handlePointerDevicePos(
+      kPointerEventKindMouse,
+      x,
+      y,
+      isMove,
+      evtType,
+      edgeScroll: isMove && useEdgeScroll,
+    );
+    // A pen leaving outside the image still has to end hover on the peer.
+    if (point == null && type != kPenEventTypeLeave) return;
+    var buttons = 0;
+    if (contact) buttons |= kPenButtonTip;
+    if (e.buttons & kPrimaryStylusButton != 0) buttons |= kPenButtonBarrel;
+    if (e.kind == ui.PointerDeviceKind.invertedStylus) {
+      buttons |= kPenButtonEraser;
+    }
+    final tilt = penTilt(e);
+    final value = {
+      'x': (point?.x ?? 0).toInt(),
+      'y': (point?.y ?? 0).toInt(),
+      'pressure': contact ? penPressure(e) : 0,
+      'tiltX': tilt.$1,
+      'tiltY': tilt.$2,
+      'rotation': 0,
+      'buttons': buttons,
+    };
+    final evt = PointerEventToRust(kPointerEventKindPen, type, value).toJson();
+    bind.sessionSendPointer(
+        sessionId: sessionId, msg: json.encode(modify(evt)));
+  }
+
+  /// Pressure on the 0..1024 scale the peer expects.
+  static int penPressure(PointerEvent e) {
+    final range = e.pressureMax - e.pressureMin;
+    final p = range > 0 ? (e.pressure - e.pressureMin) / range : e.pressure;
+    return (p.clamp(0.0, 1.0) * kPenMaxPressure).round();
+  }
+
+  /// Flutter reports tilt as an angle from vertical plus the direction the pen
+  /// leans in (0 = towards the top of the screen, clockwise). The peer wants
+  /// the X and Y components in degrees, positive towards the right and the
+  /// bottom of the screen.
+  static (int, int) penTilt(PointerEvent e) {
+    if (e.tilt <= 0) return (0, 0);
+    final t = tan(e.tilt.clamp(0.0, pi / 2 - 0.01));
+    final tiltX = atan(t * sin(e.orientation)) * 180 / pi;
+    final tiltY = -atan(t * cos(e.orientation)) * 180 / pi;
+    return (tiltX.round(), tiltY.round());
   }
 
   /// Convert pointer coordinates into the visible remote canvas space.

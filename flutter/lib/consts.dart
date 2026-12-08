@@ -268,6 +268,17 @@ const int kWindowMainId = 0;
 
 const String kPointerEventKindTouch = "touch";
 const String kPointerEventKindMouse = "mouse";
+const String kPointerEventKindPen = "pen";
+
+const String kPenEventTypeHover = "hover";
+const String kPenEventTypeDown = "down";
+const String kPenEventTypeMove = "move";
+const String kPenEventTypeUp = "up";
+const String kPenEventTypeLeave = "leave";
+const int kPenButtonTip = 1;
+const int kPenButtonBarrel = 2;
+const int kPenButtonEraser = 4;
+const int kPenMaxPressure = 1024;
 
 const String kMouseEventTypeDefault = "";
 const String kMouseEventTypePanStart = "pan_start";

@@ -5,7 +5,8 @@ use crate::input::*;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::whiteboard;
 use base::message_proto::{
-    pointer_device_event::Union::TouchEvent, touch_event::Union::ScaleUpdate,
+    pointer_device_event::Union::{PenEvent, TouchEvent},
+    touch_event::Union::ScaleUpdate,
 };
 #[cfg(target_os = "macos")]
 use dispatch::Queue;
@@ -1249,6 +1250,16 @@ pub fn handle_pointer_(evt: &PointerDeviceEvent, conn: i32) {
             }
             _ => {}
         },
+        Some(PenEvent(pen)) => {
+            #[cfg(target_os = "windows")]
+            crate::platform::windows::pen::inject_pen(pen);
+            *LATEST_PEER_INPUT_CURSOR.lock().unwrap() = Input {
+                conn,
+                time: get_time(),
+                x: pen.x,
+                y: pen.y,
+            };
+        }
         _ => {}
     }
 }

@@ -104,6 +104,7 @@ message Features {
   bool privacy_mode = 1;
   bool terminal = 2;
   bool port_forward_mux = 3;
+  bool pen = 4;
 }
 
 message CodecAbility {
@@ -187,9 +188,32 @@ message TouchEvent {
   }
 }
 
+message PenEvent {
+  enum Type {
+    HOVER = 0;
+    DOWN = 1;
+    MOVE = 2;
+    UP = 3;
+    LEAVE = 4;
+  }
+  Type type = 1;
+  sint32 x = 2;
+  sint32 y = 3;
+  // 0..1024, the Windows Ink range.
+  uint32 pressure = 4;
+  // Degrees, -90..90.
+  sint32 tilt_x = 5;
+  sint32 tilt_y = 6;
+  // Degrees, 0..359.
+  uint32 rotation = 7;
+  // Bit 0: tip in contact, bit 1: barrel button, bit 2: eraser end.
+  uint32 buttons = 8;
+}
+
 message PointerDeviceEvent {
   oneof union {
     TouchEvent touch_event = 1;
+    PenEvent pen_event = 3;
   }
   repeated ControlKey modifiers = 2;
 }
