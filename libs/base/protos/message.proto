@@ -213,7 +213,7 @@ message PenEvent {
 message PointerDeviceEvent {
   oneof union {
     TouchEvent touch_event = 1;
-    PenEvent pen_event = 2;
+    PenEvent pen_event = 3;
   }
   repeated ControlKey modifiers = 2;
 }
