@@ -19,6 +19,11 @@ public static class In {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    public static string Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r.L + "," + r.T + "," + r.R + "," + r.B; }
     public static void Move(int x, int y) {
         SetCursorPos(x - 3, y); System.Threading.Thread.Sleep(60);
         SetCursorPos(x, y); mouse_event(1, 1, 0, 0, UIntPtr.Zero); mouse_event(1, -1, 0, 0, UIntPtr.Zero);
@@ -173,101 +178,34 @@ try {
 } catch { Result 'probe' "unparsable: $_" }
 Start-Sleep 5
 
-Step "2. virtual display: connect the controller"
-Result 'vd_option_start' (Vd-Option)
+Step "2. explore: connect the controller"
 $exe = "$env:ProgramFiles\RustDesk\rustdesk.exe"
 Start-Process -FilePath $exe -ArgumentList '--connect', '127.0.0.1', '--password', $pw
-$cm = $null; $ctl = $null
 try {
     $ctl = Find-Top { param($w) $w.Current.Name -like '*127.0.0.1*' -and (Cm-Pids) -notcontains $w.Current.ProcessId } 60
     $cm = Find-Top { param($w) (Cm-Pids) -contains $w.Current.ProcessId } 60
     Start-Sleep 15
-    Rd-Procs
-    Dump-Top 'top-1'
+    $cmH = [IntPtr]$cm.Current.NativeWindowHandle
+    $ctlH = [IntPtr]$ctl.Current.NativeWindowHandle
+    Write-Output "ctl hwnd=$ctlH rect=$([In]::Rect($ctlH)); cm hwnd=$cmH rect=$([In]::Rect($cmH))"
     Shot 'connected'
-    Write-Output "controller window: $(Desc $ctl)"
-    Write-Output "cm window: $(Desc $cm)"
-    Dump $ctl 'ctl-1'
-    Dump $cm 'cm-1'
-
-    Step "2a. open Display Settings > Virtual display"
-    $disp = Find-El $ctl { param($c) $c.Name -like '*Display Settings*' -or $c.HelpText -like '*Display Settings*' } 20
-    Write-Output "display button: $(Desc $disp)"
-    Click-El $disp
+    [In]::ShowWindow($cmH, 4) | Out-Null
+    [In]::SetWindowPos($cmH, [IntPtr](-1), 730, 100, 0, 0, 0x11) | Out-Null
     Start-Sleep 2
-    Dump $ctl 'ctl-menu'
-    Shot 'display-menu'
-    $vdItem = Find-El $ctl { param($c) $c.Name -eq 'Virtual display' } 10
-    Write-Output "virtual display item: $(Desc $vdItem)"
-    Hover-El $vdItem
+    Write-Output "cm rect after restore: $([In]::Rect($cmH))"
+    Shot 'cm-restored'
+    [In]::Click(476, 66)
     Start-Sleep 2
-    Dump $ctl 'ctl-submenu'
-    Shot 'virtual-display-submenu'
-    $count = Find-El $ctl { param($c) $c.Name -eq '0' } 10
-    Write-Output "count text: $(Desc $count)"
-    $cr = $count.Current.BoundingRectangle
-    $plus = $null
-    foreach ($p in (Get-Tree $ctl)) {
-        $c = $p[0].Current; $r = $c.BoundingRectangle
-        if ($r.X -gt $cr.X + $cr.Width - 1 -and [math]::Abs(($r.Y + $r.Height / 2) - ($cr.Y + $cr.Height / 2)) -lt 12 -and $r.Width -gt 10 -and $r.Width -lt 120) {
-            if ($null -eq $plus -or $r.X -lt $plus.Current.BoundingRectangle.X) { $plus = $p[0] }
-        }
+    Shot 'menu-open'
+    for ($y = 96; $y -le 600; $y += 24) {
+        [In]::Move(560, $y)
+        Start-Sleep -Milliseconds 700
+        Shot "sweep-y$y"
     }
-    Write-Output "plus button: $(Desc $plus)"
-
-    Step "2b. CM turns keyboard/mouse off while the menu is open"
-    $kb = Find-El $cm { param($c) ($c.Name + ' ' + $c.HelpText) -like '*Enable keyboard/mouse*' } 10
-    Write-Output "cm keyboard toggle: $(Desc $kb)"
-    Result 'revoke_method' (Invoke-El $kb)
-    Start-Sleep 4
-    Dump $cm 'cm-revoked'
-    Dump $ctl 'ctl-after-revoke'
-    Shot 'after-revoke'
-    $plusStill = Find-El $ctl { param($c) $c.Name -eq '0' } 3
-    Result 'menu_open_after_revoke' ($null -ne $plusStill)
-
-    Step "2c. controller clicks + in the menu that is still open"
-    Click-El $plus
-    Start-Sleep 4
-    Shot 'after-click-revoked'
-    Result 'vd_option_after_click_without_keyboard' (Vd-Option)
-
-    Step "2d. positive control: CM turns keyboard/mouse back on, controller clicks + in a fresh menu"
-    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-    Start-Sleep 1
-    $kb = Find-El $cm { param($c) ($c.Name + ' ' + $c.HelpText) -like '*Enable keyboard/mouse*' } 10
-    Result 'regrant_method' (Invoke-El $kb)
-    Start-Sleep 4
-    Dump $cm 'cm-regranted'
-    Shot 'after-regrant'
-    $disp = Find-El $ctl { param($c) $c.Name -like '*Display Settings*' -or $c.HelpText -like '*Display Settings*' } 10
-    if ($null -eq (Find-El $ctl { param($c) $c.Name -eq 'Virtual display' } 1)) { Click-El $disp; Start-Sleep 2 }
-    $vdItem = Find-El $ctl { param($c) $c.Name -eq 'Virtual display' } 10
-    Hover-El $vdItem
-    Start-Sleep 2
-    Dump $ctl 'ctl-submenu-2'
-    Shot 'virtual-display-submenu-2'
-    $count = Find-El $ctl { param($c) $c.Name -eq '0' } 10
-    $cr = $count.Current.BoundingRectangle
-    $plus = $null
-    foreach ($p in (Get-Tree $ctl)) {
-        $c = $p[0].Current; $r = $c.BoundingRectangle
-        if ($r.X -gt $cr.X + $cr.Width - 1 -and [math]::Abs(($r.Y + $r.Height / 2) - ($cr.Y + $cr.Height / 2)) -lt 12 -and $r.Width -gt 10 -and $r.Width -lt 120) {
-            if ($null -eq $plus -or $r.X -lt $plus.Current.BoundingRectangle.X) { $plus = $p[0] }
-        }
-    }
-    Write-Output "plus button: $(Desc $plus)"
-    Click-El $plus
-    Start-Sleep 5
-    Shot 'after-click-regranted'
-    Result 'vd_option_after_click_with_keyboard' (Vd-Option)
 } catch {
     Write-Output "UI flow stopped: $_"
     Write-Output $_.ScriptStackTrace
     Shot 'error'
-    Dump-Top 'top-error'
-    if ($null -ne $ctl) { Dump $ctl 'ctl-error' }
-    if ($null -ne $cm) { Dump $cm 'cm-error' }
 }
 
 Step "collect"
